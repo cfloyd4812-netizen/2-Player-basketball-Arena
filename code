@@ -1,0 +1,319 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>2 Player Basketball</title>
+  <style>
+    body {
+      margin: 0;
+      background: #111;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      color: #fff;
+      font-family: sans-serif;
+    }
+    canvas {
+      background: #1e1e1e;
+      border: 3px solid #fff;
+    }
+    #scoreboard {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: #fff;
+      font-size: 20px;
+      font-family: sans-serif;
+    }
+  </style>
+</head>
+<body>
+  <div id="scoreboard">P1: 0 | P2: 0</div>
+  <canvas id="game" width="900" height="500"></canvas>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const scoreboard = document.getElementById("scoreboard");
+
+    const court = {
+      width: canvas.width,
+      height: canvas.height,
+      floorY: 430
+    };
+
+    const gravity = 0.6;
+    const friction = 0.8;
+
+    const keys = {};
+
+    // Players
+    const player1 = {
+      x: 150,
+      y: court.floorY - 60,
+      w: 30,
+      h: 60,
+      vx: 0,
+      vy: 0,
+      speed: 4,
+      jumpPower: -12,
+      color: "#ff4d4d",
+      hasBall: true,
+      score: 0,
+      facing: 1 // 1 right, -1 left
+    };
+
+    const player2 = {
+      x: 720,
+      y: court.floorY - 60,
+      w: 30,
+      h: 60,
+      vx: 0,
+      vy: 0,
+      speed: 4,
+      jumpPower: -12,
+      color: "#4da6ff",
+      hasBall: false,
+      score: 0,
+      facing: -1
+    };
+
+    // Ball
+    const ball = {
+      x: player1.x + 20,
+      y: player1.y + 10,
+      r: 10,
+      vx: 0,
+      vy: 0,
+      heldBy: player1, // or null
+      color: "#ffb84d"
+    };
+
+    // Hoop (right side)
+    const hoop = {
+      x: 820,
+      y: 200,
+      w: 60,
+      h: 10,
+      rimInnerX: 830,
+      rimInnerY: 210,
+      rimOuterX: 880,
+      rimOuterY: 210
+    };
+
+    // Controls:
+    // Player 1: A/D to move, W to jump, F to shoot
+    // Player 2: Left/Right arrows to move, Up arrow to jump, "/" to shoot
+
+    window.addEventListener("keydown", (e) => {
+      keys[e.key] = true;
+    });
+
+    window.addEventListener("keyup", (e) => {
+      keys[e.key] = false;
+    });
+
+    function updatePlayer(player, leftKey, rightKey, jumpKey) {
+      // Horizontal movement
+      if (keys[leftKey]) {
+        player.vx = -player.speed;
+        player.facing = -1;
+      } else if (keys[rightKey]) {
+        player.vx = player.speed;
+        player.facing = 1;
+      } else {
+        player.vx *= friction;
+      }
+
+      // Jump
+      if (keys[jumpKey] && player.y + player.h >= court.floorY - 1) {
+        player.vy = player.jumpPower;
+      }
+
+      // Apply gravity
+      player.vy += gravity;
+
+      // Update position
+      player.x += player.vx;
+      player.y += player.vy;
+
+      // Floor collision
+      if (player.y + player.h > court.floorY) {
+        player.y = court.floorY - player.h;
+        player.vy = 0;
+      }
+
+      // Wall collision
+      if (player.x < 0) player.x = 0;
+      if (player.x + player.w > court.width) player.x = court.width - player.w;
+    }
+
+    function shoot(player) {
+      if (player.hasBall && ball.heldBy === player) {
+        // Release ball with some velocity based on facing
+        ball.heldBy = null;
+        player.hasBall = false;
+        ball.vx = 8 * player.facing;
+        ball.vy = -10;
+      }
+    }
+
+    function updateBall() {
+      if (ball.heldBy) {
+        // Follow the player
+        ball.x = ball.heldBy.x + (ball.heldBy.facing === 1 ? ball.heldBy.w + 5 : -5);
+        ball.y = ball.heldBy.y + 10;
+        return;
+      }
+
+      // Apply physics
+      ball.vy += gravity;
+      ball.x += ball.vx;
+      ball.y += ball.vy;
+
+      // Floor bounce
+      if (ball.y + ball.r > court.floorY) {
+        ball.y = court.floorY - ball.r;
+        ball.vy *= -0.5;
+        ball.vx *= 0.7;
+        if (Math.abs(ball.vy) < 1) ball.vy = 0;
+      }
+
+      // Walls
+      if (ball.x - ball.r < 0) {
+        ball.x = ball.r;
+        ball.vx *= -0.7;
+      }
+      if (ball.x + ball.r > court.width) {
+        ball.x = court.width - ball.r;
+        ball.vx *= -0.7;
+      }
+
+      // Simple rim collision (top of rim)
+      if (
+        ball.y + ball.r > hoop.y &&
+        ball.y - ball.r < hoop.y + hoop.h &&
+        ball.x > hoop.x &&
+        ball.x < hoop.x + hoop.w
+      ) {
+        // Bounce off rim
+        ball.vy *= -0.7;
+        ball.y = hoop.y - ball.r;
+      }
+
+      // Check scoring: ball passes between rimInner and rimOuter going downward
+      if (
+        ball.vy > 0 &&
+        ball.y - ball.r > hoop.rimInnerY &&
+        ball.x > hoop.rimInnerX &&
+        ball.x < hoop.rimOuterX
+      ) {
+        // Simple scoring: last player who held the ball scores
+        let scorer = lastHolder || player1;
+        scorer.score += 2;
+        resetBall(scorer === player1 ? player2 : player1, scorer);
+      }
+
+      // Pick up ball if close to a player
+      tryPickupBall(player1);
+      tryPickupBall(player2);
+    }
+
+    let lastHolder = player1;
+
+    function tryPickupBall(player) {
+      if (ball.heldBy) return;
+      const dx = (player.x + player.w / 2) - ball.x;
+      const dy = (player.y + player.h / 2) - ball.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist < 40 && ball.y + ball.r >= player.y && ball.y <= player.y + player.h) {
+        ball.heldBy = player;
+        player.hasBall = true;
+        lastHolder = player;
+      }
+    }
+
+    function resetBall(defender, scorer) {
+      // Put ball in scorer's hands at midcourt
+      scorer.x = court.width / 2 + (scorer === player1 ? -100 : 100);
+      scorer.y = court.floorY - scorer.h;
+      defender.x = court.width / 2 + (defender === player1 ? -100 : 100);
+      defender.y = court.floorY - defender.h;
+
+      scorer.hasBall = true;
+      defender.hasBall = false;
+      ball.heldBy = scorer;
+      ball.vx = 0;
+      ball.vy = 0;
+      updateScoreboard();
+    }
+
+    function updateScoreboard() {
+      scoreboard.textContent = `P1: ${player1.score} | P2: ${player2.score}`;
+    }
+
+    function drawCourt() {
+      // Floor
+      ctx.fillStyle = "#2e2e2e";
+      ctx.fillRect(0, court.floorY, court.width, court.height - court.floorY);
+
+      // Center line
+      ctx.strokeStyle = "#777";
+      ctx.setLineDash([10, 10]);
+      ctx.beginPath();
+      ctx.moveTo(court.width / 2, 0);
+      ctx.lineTo(court.width / 2, court.height);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Hoop
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(hoop.x, hoop.y, hoop.w, hoop.h);
+
+      // Backboard
+      ctx.fillStyle = "#ccc";
+      ctx.fillRect(hoop.x + hoop.w - 5, hoop.y - 40, 5, 60);
+    }
+
+    function drawPlayer(player) {
+      ctx.fillStyle = player.color;
+      ctx.fillRect(player.x, player.y, player.w, player.h);
+    }
+
+    function drawBall() {
+      ctx.fillStyle = ball.color;
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function gameLoop() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Update
+      updatePlayer(player1, "a", "d", "w");
+      updatePlayer(player2, "ArrowLeft", "ArrowRight", "ArrowUp");
+
+      // Shooting
+      if (keys["f"]) shoot(player1);
+      if (keys["/"]) shoot(player2);
+
+      updateBall();
+
+      // Draw
+      drawCourt();
+      drawPlayer(player1);
+      drawPlayer(player2);
+      drawBall();
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    updateScoreboard();
+    gameLoop();
+  </script>
+</body>
+</html>
